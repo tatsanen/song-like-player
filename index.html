@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Song liking player</title>
+<meta name="claude:search" content="A listening tool: play a song and drag a big slider up when you like a part more and down when you like it less, while tapping a Hit button to mark moments that land. Draws your liking as a curve over the song with the marks on it, and copies the timestamps as text. Dark sea-toned audio annotator, like a mood or engagement tracker for music.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0c1a22;--deep:#081218;--ink:#e8f0f2;--dim:#8fa7b0;--line:#21404d;--hot:#ff7a3d;--cool:#4fb3c8}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+main{max-width:900px;margin:auto;padding:16px}
+h1{font:700 34px/1.05 "Barlow Condensed",sans-serif;margin:4px 0 2px}
+.sub{color:var(--dim);margin:0 0 14px;font-size:15px}
+button,label.btn{font:600 16px Barlow,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:#13293a;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+button:focus-visible,label.btn:focus-within,#pad:focus-visible{outline:3px solid var(--cool);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#src{background:var(--deep);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:14px}
+button.mode[aria-pressed=true]{background:var(--cool);color:#06141a;border-color:var(--cool)}
+#src p{margin:0 0 8px;color:var(--dim);font-size:14px}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+#stage{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:14px;align-items:stretch}
+#left{display:flex;flex-direction:column;gap:12px}
+#clock{font:700 56px/1 "Barlow Condensed",sans-serif;letter-spacing:1px}
+#clock small{font-size:22px;color:var(--dim)}
+#seek{width:100%;accent-color:var(--cool);height:32px}
+#hit{min-height:120px;font:700 34px "Barlow Condensed",sans-serif;background:var(--hot);border:0;color:#1a0a02;border-radius:18px;touch-action:manipulation;transition:transform .08s}
+#hit:active{transform:scale(.96)}
+#hit.flash{background:#ffd0b5}
+#pad{position:relative;border-radius:18px;background:linear-gradient(#ff7a3d,#3a2a30 50%,#1d4a5a 50%,#0f2c38);border:1px solid var(--line);min-height:360px;touch-action:none;cursor:ns-resize;user-select:none}
+#pad .lab{position:absolute;left:0;right:0;text-align:center;font:600 14px Barlow;color:#fff;opacity:.85;pointer-events:none}
+#knob{position:absolute;left:8px;right:8px;height:54px;margin-top:-27px;border-radius:12px;background:var(--ink);color:#0c1a22;display:grid;place-items:center;font:700 26px "Barlow Condensed";box-shadow:0 4px 14px #0008;pointer-events:none}
+#mid{position:absolute;left:0;right:0;top:50%;border-top:2px dashed #fff6;pointer-events:none}
+#chartbox{margin-top:16px;background:var(--deep);border:1px solid var(--line);border-radius:14px;padding:10px}
+canvas{width:100%;height:170px;display:block;touch-action:pan-y}
+h2{font:700 24px "Barlow Condensed",sans-serif;margin:20px 0 6px}
+#marks{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+#marks li{display:flex;gap:8px;align-items:center;background:var(--deep);border:1px solid var(--line);border-radius:10px;padding:4px 6px 4px 12px}
+#marks li b{font:700 20px "Barlow Condensed";color:var(--hot);min-width:60px;cursor:pointer}
+#marks input{flex:1;font:16px Barlow;background:transparent;border:0;color:var(--ink);min-height:40px;border-bottom:1px solid var(--line)}
+#marks li button{min-height:40px;padding:0 12px;background:transparent}
+.note{color:var(--dim);font-size:14px}
+#out{width:100%;min-height:120px;font:14px/1.4 ui-monospace,monospace;background:var(--deep);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.on{opacity:1}
+@media(max-width:520px){#stage{grid-template-columns:minmax(0,1fr) 92px}#clock{font-size:44px}#hit{min-height:110px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body><main>
+<h1>How much do you like this part?</h1>
+<p class="sub" id="songname">Sail Without Wind, Iron Jarl</p>
+
+<div id="ytwrap" style="aspect-ratio:16/9;margin-bottom:14px;border-radius:14px;overflow:hidden;background:#000"><div id="ytp"></div></div><p id="srcstate" hidden></p><button id="clipmode" hidden></button><button id="tapmode" hidden></button><input type="file" id="file" hidden><p id="yt" hidden></p>
+
+<div id="stage">
+<div id="left">
+<div id="clock">0:00<small> / --:--</small></div>
+<input type="range" id="seek" min="0" max="100" step="0.1" value="0" aria-label="Position in song">
+<div class="row">
+<button id="play" style="flex:1;font-size:20px">Play</button>
+<button id="back">−1 s</button>
+<button id="fwd">+1 s</button>
+</div>
+<button id="hit">HIT! mark it</button>
+<p class="note" style="margin:0">Drag the bar on the right while it plays. Up means you like it more, down means less. It stays where you leave it. Keys: space marks a hit, arrows move the bar.</p>
+</div>
+<div id="pad" tabindex="0" role="slider" aria-label="How much you like this part" aria-valuemin="-5" aria-valuemax="5" aria-valuenow="0">
+<span class="lab" style="top:8px">Love it</span><div id="mid"></div><div id="knob">0</div><span class="lab" style="bottom:8px">Meh</span>
+</div>
+</div>
+
+<div id="chartbox"><canvas id="chart" aria-label="Your liking over the song, with hit marks"></canvas>
+<p class="note" style="margin:6px 2px 0">Orange above the line is liked, blue below is less liked. Ticks on top are your hits. Tap the chart to jump there.</p></div>
+
+<h2>Hits</h2>
+<ul id="marks"></ul>
+<p class="note" id="nomarks">No hits yet. Tap HIT when something lands, like a drop, a voice, or a beat change. You can name each one after.</p>
+
+<h2>Your notes as text</h2>
+<p class="note">Copy this and paste it back in the chat so I can use it for the song profile.</p>
+<textarea id="out" readonly></textarea>
+<div class="row" style="margin-top:8px"><button id="copy">Copy text</button><button id="undo">Undo last hit</button><button id="clear">Start over</button></div>
+<p class="note" id="confirm" hidden>Clear all hits and the curve? <button id="yes">Yes, clear</button> <button id="no">Keep</button></p>
+</main>
+<div id="toast"></div>
+<audio id="aud" preload="auto"></audio>
+<script>
+{
+const $=i=>document.getElementById(i);
+const aud=$('aud'),pad=$('pad'),knob=$('knob'),cv=$('chart');
+const KEY='songlike-v1',BIN=0.5;
+let curKey=KEY,st,booted=false;
+function load(k){curKey=k;st={like:{},marks:[],val:0,dur:0,name:'Sail Without Wind, Iron Jarl'};try{const s=JSON.parse(localStorage.getItem(k)||'null');if(s)st=Object.assign(st,s)}catch(e){}lastT=-1;if(booted){renderMarks();setVal(st.val||0)}}
+let lastT=-1,mode='yt',swStart=0,swOff=0,swRun=false;load(KEY+'-yt');
+const save=()=>{try{localStorage.setItem(curKey,JSON.stringify(st))}catch(e){}};
+const fmt=t=>{t=Math.max(0,t);const m=Math.floor(t/60),s=Math.floor(t%60);return m+':'+String(s).padStart(2,'0')};
+const fmtd=t=>fmt(t)+'.'+Math.floor((t%1)*10);
+const toast=m=>{const e=$('toast');e.textContent=m;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),1400)};
+let yp=null,ypReady=false;
+const now=()=>mode==='yt'?(ypReady?yp.getCurrentTime():0):(mode==='file'||mode==='clip')?aud.currentTime:mode==='sw'?(swRun?(performance.now()-swStart)/1000:swOff):0;
+const playing=()=>mode==='yt'?(ypReady&&yp.getPlayerState()===1):(mode==='file'||mode==='clip')?!aud.paused:mode==='sw'&&swRun;
+const dur=()=>mode==='yt'&&ypReady&&yp.getDuration()>0?yp.getDuration():(mode==='file'||mode==='clip')&&isFinite(aud.duration)?aud.duration:Math.max(st.dur||0,now()+30,180);
+
+function setVal(v){v=Math.max(-5,Math.min(5,Math.round(v)));st.val=v;knob.textContent=(v>0?'+':'')+v;knob.style.top=(50-v*9)+'%';pad.setAttribute('aria-valuenow',v);record()}
+function fromY(y){const r=pad.getBoundingClientRect();setVal(((r.top+r.height/2)-y)/(r.height*0.09))}
+pad.addEventListener('pointerdown',e=>{pad.setPointerCapture(e.pointerId);fromY(e.clientY)});
+pad.addEventListener('pointermove',e=>{if(pad.hasPointerCapture(e.pointerId))fromY(e.clientY)});
+
+function record(){if(!playing())return;const t=now(),b=Math.floor(t/BIN);const a=lastT>=0&&t>=lastT&&t-lastT<2?Math.floor(lastT/BIN):b;for(let i=a;i<=b;i++)st.like[i]=st.val;lastT=t;if(t>st.dur)st.dur=t}
+
+function hit(){if(mode==='none'){toast('Load a song or start the stopwatch first');return}const t=now();st.marks.push({t,n:'',a:Date.now()});st.marks.sort((a,b)=>a.t-b.t);save();renderMarks();const h=$('hit');h.classList.add('flash');setTimeout(()=>h.classList.remove('flash'),150);if(navigator.vibrate)try{navigator.vibrate(30)}catch(e){}}
+$('hit').addEventListener('click',hit);
+
+function renderMarks(){const ul=$('marks');ul.innerHTML='';$('nomarks').hidden=st.marks.length>0;st.marks.forEach((m,i)=>{const li=document.createElement('li');const b=document.createElement('b');b.textContent=fmtd(m.t);b.title='Jump here';b.onclick=()=>seekTo(m.t-2);const inp=document.createElement('input');inp.value=m.n;inp.placeholder='What happened? (optional)';inp.id='mk'+i;inp.oninput=()=>{m.n=inp.value;save();out()};const x=document.createElement('button');x.textContent='Remove';x.onclick=()=>{st.marks.splice(i,1);save();renderMarks()};li.append(b,inp,x);ul.append(li)});out()}
+
+function segments(){const keys=Object.keys(st.like).map(Number).sort((a,b)=>a-b);const seg=[];for(const k of keys){const v=st.like[k],t=k*BIN,l=seg[seg.length-1];if(l&&l.v===v&&Math.abs(l.e-t)<BIN*1.5)l.e=t+BIN;else seg.push({s:t,e:t+BIN,v})}return seg.filter(s=>s.e-s.s>=1||s.v!==0)}
+function out(){const src=mode==='yt'||mode==='sw'?'full song':mode==='clip'?'30s clip':'file';const ev=[];segments().forEach(x=>ev.push([x.s,'like '+(x.v>0?'+':'')+x.v]));st.marks.forEach(m=>ev.push([m.t,'\u2605 HIT'+(m.n?' '+m.n:'')]));ev.sort((a,b)=>a[0]-b[0]);const L=['Sail Without Wind | '+src+' | like -5..+5'];if(!ev.length)L.push('(nothing yet)');ev.forEach(e=>L.push(fmtd(e[0])+' '+e[1]));$('out').value=L.join('\n')}
+
+function draw(){const w=cv.clientWidth,h=cv.clientHeight,d=devicePixelRatio||1;if(cv.width!==w*d||cv.height!==h*d){cv.width=w*d;cv.height=h*d}const c=cv.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h);const D=dur(),top=16,mid=top+(h-top-18)/2,amp=(h-top-18)/2/5,X=t=>t/D*w;
+c.strokeStyle='#ffffff30';c.setLineDash([4,4]);c.beginPath();c.moveTo(0,mid);c.lineTo(w,mid);c.stroke();c.setLineDash([]);
+for(const k in st.like){const v=st.like[k];if(!v)continue;const x=X(k*BIN),bw=Math.max(1,X(BIN)+0.5);c.fillStyle=v>0?'#ff7a3d':'#4fb3c8';c.globalAlpha=.35+Math.abs(v)*.13;v>0?c.fillRect(x,mid-v*amp,bw,v*amp):c.fillRect(x,mid,bw,-v*amp)}c.globalAlpha=1;
+c.fillStyle='#ffd0b5';for(const m of st.marks){const x=X(m.t);c.fillRect(x-1,0,2,top+6)}
+const p=X(now());c.fillStyle='#e8f0f2';c.fillRect(p-1,top,2,h-top-18);
+c.fillStyle='#8fa7b0';c.font='12px Barlow,sans-serif';const step=D>300?60:30;for(let t=0;t<=D;t+=step){c.fillText(fmt(t),Math.min(X(t)+2,w-30),h-3)}}
+cv.addEventListener('click',e=>{const r=cv.getBoundingClientRect();seekTo((e.clientX-r.left)/r.width*dur())});
+
+function seekTo(t){t=Math.max(0,t);lastT=-1;if(mode==='yt'){ypReady&&yp.seekTo(t,true);return}if((mode==='file'||mode==='clip')){aud.currentTime=Math.min(t,aud.duration||t)}else if(mode==='sw'){if(swRun)swStart=performance.now()-t*1000;else swOff=t}}
+$('back').onclick=()=>seekTo(now()-1);$('fwd').onclick=()=>seekTo(now()+1);
+$('seek').addEventListener('input',e=>seekTo(e.target.value/100*dur()));
+
+$('play').onclick=async()=>{if(mode==='yt'){if(!ypReady)return toast('Player still loading');playing()?yp.pauseVideo():yp.playVideo();return}if(mode==='none'){toast('Choose a file or use the stopwatch first');return}if((mode==='file'||mode==='clip')){if(aud.paused){try{await aud.play()}catch(e){toast('Could not play: '+(e&&e.name||'error'))}}else aud.pause()}else{if(swRun){swOff=now();swRun=false}else{swStart=performance.now()-swOff*1000;swRun=true}lastT=-1}ui()};
+aud.addEventListener('play',ui);aud.addEventListener('pause',ui);aud.addEventListener('seeked',()=>lastT=-1);
+aud.addEventListener('loadedmetadata',()=>{st.dur=aud.duration;save()});
+
+$('file').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;aud.src=URL.createObjectURL(f);swRun=false;mode='file';load(KEY);$('srcstate').textContent='Playing from file: '+f.name;$('yt').hidden=true;ui();toast('Song loaded, press Play')});
+let clipUrl='';
+async function loadClip(){$('play').disabled=true;$('play').textContent='Loading clip…';try{const r=await fetch('preview.mp3');if(!r.ok)throw 0;clipUrl=URL.createObjectURL(await r.blob());if(mode==='clip')aud.src=clipUrl}catch(e){$('srcstate').textContent='The clip could not load here. Pick Full song on YouTube instead.'}$('play').disabled=false;ui()}
+function setMode(m){aud.pause();swRun=false;swOff=0;mode=m;if(m==='clip'){if(clipUrl)aud.src=clipUrl;else loadClip();load(KEY+'-clip');$('srcstate').textContent='Press Play to hear it here. This is only a 30-second clip of the song (the official Deezer preview). For the whole song, pick Full song on YouTube.';$('yt').hidden=true}else{aud.removeAttribute('src');aud.load();load(KEY);$('srcstate').textContent='The sound comes from YouTube, and this page keeps the time. Put YouTube and this page in split screen, press play on YouTube and tap Start here at the same moment. Use −1 s or +1 s to line them up.';$('yt').hidden=false}ui()}
+$('clipmode').onclick=()=>setMode('clip');$('tapmode').onclick=()=>setMode('sw');
+
+function ui(){if(mode==='yt'){$('play').textContent=playing()?'Pause':'Play';return}$('clipmode').setAttribute('aria-pressed',mode==='clip');$('tapmode').setAttribute('aria-pressed',mode==='sw');$('play').textContent=mode==='sw'?(swRun?'Pause':'Start'):(playing()?'Pause':'Play')}
+
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'&&e.target.type!=='range'||e.target.tagName==='TEXTAREA')return;if(e.code==='Space'){e.preventDefault();hit()}else if(e.key==='ArrowUp'){e.preventDefault();setVal(st.val+1)}else if(e.key==='ArrowDown'){e.preventDefault();setVal(st.val-1)}});
+
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('out').value);toast('Copied')}catch(e){$('out').select();toast('Select all and copy by hand')}};
+$('undo').onclick=()=>{if(!st.marks.length)return;let j=0;st.marks.forEach((m,i)=>{if((m.a||0)>=(st.marks[j].a||0))j=i});st.marks.splice(j,1);save();renderMarks()};
+$('clear').onclick=()=>{$('confirm').hidden=false};$('no').onclick=()=>{$('confirm').hidden=true};
+$('yes').onclick=()=>{st.like={};st.marks=[];st.dur=0;save();renderMarks();$('confirm').hidden=true;toast('Cleared')};
+
+let tick=0;function loop(){record();const t=now(),D=dur();$('clock').innerHTML='';$('clock').append(fmt(t));const sm=document.createElement('small');sm.textContent=' / '+(mode==='yt'&&ypReady&&yp.getDuration()>0?fmt(yp.getDuration()):(mode==='file'||mode==='clip')&&isFinite(aud.duration)?fmt(aud.duration):'--:--');$('clock').append(sm);if(document.activeElement!==$('seek'))$('seek').value=t/D*100;draw();if(++tick%20===0){save();out()}requestAnimationFrame(loop)}
+const ro=new ResizeObserver(draw);ro.observe(cv);
+setVal(st.val||0);renderMarks();booted=true;loop();
+window.onYouTubeIframeAPIReady=()=>{yp=new YT.Player('ytp',{width:'100%',height:'100%',videoId:'4KLrgmuhSAM',playerVars:{playsinline:1,rel:0},events:{onReady:()=>{ypReady=true;ui()},onStateChange:()=>{lastT=-1;ui()}}})};
+const tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';document.head.append(tag);
+}
+</script></body></html>
